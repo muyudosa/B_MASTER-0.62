@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises';
 const browser=await chromium.launch({headless:true,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox']});
 await mkdir('test-results',{recursive:true});
 try{
- for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
+ for(const viewport of [{width:1280,height:800},{width:1024,height:768},{width:390,height:844}]){
    const context=await browser.newContext({viewport,deviceScaleFactor:1,hasTouch:viewport.width<500,serviceWorkers:'allow'});
    const page=await context.newPage();const errors=[];
    page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
@@ -15,9 +15,13 @@ try{
    const grill=page.getByRole('region',{name:'3D 조리 화면'});
    await grill.waitFor({timeout:30000});
    await grill.locator('canvas').waitFor({timeout:30000});
-   const empty=page.getByRole('button',{name:'1번 틀  빈 틀',exact:true});
-   // Accessible-name normalization collapses consecutive whitespace.
-   await grill.getByRole('button',{name:/^1번 틀.*빈 틀$/}).click();
+   const canvas=grill.locator('canvas');
+   await page.waitForFunction(()=>!!document.querySelector('canvas[data-mold-centers]'));
+   const centers=JSON.parse(await canvas.getAttribute('data-mold-centers'));
+   assert.ok(centers.every(p=>p.x>0&&p.x<1&&p.y>0&&p.y<1),'Every grill slot fits inside canvas');
+   const box=await canvas.boundingBox();
+   await canvas.click({position:{x:box.width*centers[0].x,y:box.height*centers[0].y}});
+   await page.getByRole('dialog').waitFor();
    await page.getByRole('dialog').getByText('팥',{exact:true}).click();
    await grill.getByRole('button',{name:/^1번 틀.*팥.*굽는 중/}).waitFor();
    await page.screenshot({path:'test-results/cooking-'+viewport.width+'.png',fullPage:true});
@@ -25,6 +29,7 @@ try{
    await grill.getByRole('button',{name:/^1번 틀.*다 됐어요/}).click();
    await grill.getByRole('button',{name:/^1번 틀.*빈 틀$/}).waitFor();
    await page.getByText('준비된 붕어빵',{exact:true}).waitFor();
+   assert.ok(await page.getByRole('region',{name:'손님 주문 목록'}).isVisible());
    await page.getByRole('button',{name:'기존 2D',exact:true}).click();
    await grill.waitFor({state:'detached'});
    await page.getByRole('button',{name:'3D 가게',exact:true}).click();

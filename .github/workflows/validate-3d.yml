@@ -7,7 +7,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,3 +37,20 @@ jobs:
           name: gameplay-screenshots
           path: test-results/
           if-no-files-found: ignore
+      - name: Package deployable website
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bungeoppang-3d-pwa-dist
+          path: dist/
+          if-no-files-found: error
+      - name: Package original source
+        if: success()
+        run: git archive --format=zip --output=bungeoppang-3d-source.zip HEAD
+      - name: Preserve original source
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bungeoppang-3d-source
+          path: bungeoppang-3d-source.zip
+          if-no-files-found: error

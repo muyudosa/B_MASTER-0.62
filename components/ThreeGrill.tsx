@@ -48,8 +48,8 @@ export default function ThreeGrill(props:Props){
    renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.06;
    renderer.domElement.style.cssText='display:block;width:100%;height:100%;touch-action:manipulation';
    renderer.domElement.setAttribute('aria-label','입체 붕어빵 조리대');el.appendChild(renderer.domElement);
-   const scene=new T.Scene();scene.background=new T.Color(0xf4d9b7);
-   const camera=new T.OrthographicCamera(-7,7,5,-5,.1,80);camera.position.set(0,11,12);camera.lookAt(0,.6,0);
+   const scene=new T.Scene();scene.background=new T.Color(0xf4d9b7);scene.fog=new T.Fog(0xf4d9b7,24,43);
+   const camera=new T.OrthographicCamera(-7,7,5,-5,.1,80);camera.position.set(0,12,12.4);camera.lookAt(0,.72,-.24);
    scene.add(new T.HemisphereLight(0xfff8e4,0x9b7461,1.65));
    const light=new T.DirectionalLight(0xffe3b7,2.35);light.position.set(-4,8,6);scene.add(light);
    const fill=new T.DirectionalLight(0xd6e9ff,1.15);fill.position.set(5,5,-4);scene.add(fill);
@@ -63,7 +63,7 @@ export default function ThreeGrill(props:Props){
    const cylinder=(r:number,rb:number,h:number,m:T.Material,x:number,y:number,z:number,p:T.Object3D=scene)=>{
      const o=new T.Mesh(new T.CylinderGeometry(r,rb,h,24),m);o.position.set(x,y,z);p.add(o);return o;
    };
-   box(24,.12,18,mat(0xcfae8d),0,-.62,0);
+   box(60,.12,60,mat(0xf4d9b7),0,-.62,0);
    // Soft contact shadows avoid expensive real-time shadow maps on tablets.
    const shadowCanvas=document.createElement('canvas');shadowCanvas.width=shadowCanvas.height=64;
    const ctx=shadowCanvas.getContext('2d')!;
@@ -81,7 +81,7 @@ export default function ThreeGrill(props:Props){
    sc.fillStyle='#fff0c5';sc.textAlign='center';sc.textBaseline='middle';sc.font='bold 86px sans-serif';sc.fillText('붕어빵 마스터',384,80);
    const signTexture=new T.CanvasTexture(sign);signTexture.colorSpace=T.SRGBColorSpace;
    const signMesh=new T.Mesh(new T.PlaneGeometry(5.4,1.12),new T.MeshBasicMaterial({map:signTexture}));
-   signMesh.position.set(0,4.15,-3.02);scene.add(signMesh);
+   signMesh.position.set(0,4.0,-3.02);scene.add(signMesh);
    box(11.8,.43,7.1,wood,0,-.22,.22);box(11.8,.18,7.1,cream,0,.085,.22);
    const trim=mat(0x824229),plank=mat(0xc2844d);
    box(11.9,.12,.17,trim,0,-.01,3.79);
@@ -165,7 +165,7 @@ export default function ThreeGrill(props:Props){
    }
    const resize=()=>{
      if(!el.clientWidth||!el.clientHeight)return;
-     const aspect=el.clientWidth/el.clientHeight,v=Math.max(4.65,6.45/aspect);
+     const aspect=el.clientWidth/el.clientHeight,v=Math.max(4.9,6.32/aspect);
      camera.left=-v*aspect;camera.right=v*aspect;camera.top=v;camera.bottom=-v;camera.updateProjectionMatrix();
      renderer.setSize(el.clientWidth,el.clientHeight,false);
    };
@@ -215,6 +215,13 @@ export default function ThreeGrill(props:Props){
        (o.bar.material as T.MeshStandardMaterial).color.setHex(ratio>.5?0x62aa6b:ratio>.25?0xe7ba43:0xd95843);
      });
      renderer.render(scene,camera);
+     // Store projected hit centers for deterministic real-canvas browser tests.
+     // No internal game state or user data is exposed.
+     const center=new T.Vector3();
+     renderer.domElement.dataset.moldCenters=JSON.stringify(visuals.map(v=>{
+       v.hit.getWorldPosition(center);center.project(camera);
+       return {x:(center.x+1)/2,y:(1-center.y)/2};
+     }));
    };
    raf=requestAnimationFrame(draw);setReady(true);
    return()=>{
@@ -229,14 +236,14 @@ export default function ThreeGrill(props:Props){
      <span>빈 틀 터치 → 속재료 선택 → 다 익으면 터치!</span>
      <button type="button" className="shrink-0 rounded-full bg-white/20 px-2 py-2" aria-pressed={reduce} onClick={()=>setReduce(v=>!v)}>{reduce?'움직임 켜기':'움직임 줄이기'}</button>
    </div>
-   <div className="relative flex-1 min-h-[150px]" ref={host}/>
+   <div className="relative flex-1 min-h-[160px]" ref={host}/>
    {!ready&&<div className="absolute left-1/2 top-1/3 -translate-x-1/2 rounded-xl bg-white/90 p-2 font-bold text-amber-900">3D 가게 준비 중</div>}
-   <div className="grid gap-1 bg-[#ffe6b9] p-1" style={{gridTemplateColumns:'repeat('+Math.min(4,props.molds.length)+',minmax(0,1fr))'}}>
+   <div className="grid gap-1 bg-[#ffe6b9] p-1" style={{gridTemplateColumns:'repeat('+(props.molds.length===9||props.molds.length===6?3:4)+',minmax(0,1fr))'}}>
      {props.molds.map(m=>{
        const label=stateText[m.state],f=m.filling?FILLING_DETAILS[m.filling].label:'';
        const percent=m.state===MoldState.COOKING?100*(1-m.progress/props.cookTime):m.state===MoldState.READY?100*m.progress/BURN_TIME_MS:0;
        return <button type="button" key={m.id} disabled={m.state===MoldState.COOKING} onClick={()=>props.onMold(m)} aria-label={(m.id+1)+'번 틀 '+f+' '+label}
-         className={'relative min-h-[44px] overflow-hidden rounded-lg border px-1 text-[10px] sm:text-xs font-black '+(m.state===MoldState.READY?'bg-amber-400 border-amber-700':m.state===MoldState.BURNT?'bg-red-100 border-red-400':m.state===MoldState.COOKING?'bg-yellow-100 border-amber-400':'bg-white border-amber-300')}>
+         className={'relative min-h-[44px] overflow-hidden rounded-lg border px-1 text-xs sm:text-sm font-black '+(m.state===MoldState.READY?'bg-amber-400 border-amber-700':m.state===MoldState.BURNT?'bg-red-100 border-red-400':m.state===MoldState.COOKING?'bg-yellow-100 border-amber-400':'bg-white border-amber-300')}>
          <span className="block">{m.id+1}. {f||label}</span>{f&&<span className="block">{label}</span>}
          {(m.state===MoldState.COOKING||m.state===MoldState.READY)&&<span className="absolute bottom-0 left-0 h-1 bg-emerald-600" style={{width:Math.max(0,Math.min(100,percent))+'%'}}/>}
        </button>;

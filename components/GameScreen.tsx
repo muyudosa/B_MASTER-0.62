@@ -227,10 +227,10 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
                 <button type="button" aria-pressed={!view3D} onClick={()=>{setNotice('');setMode(false)}} className={'min-h-[36px] px-4 rounded-full '+(!view3D?'bg-amber-700 text-white':'bg-white text-amber-900')}>기존 2D</button>
             </div>
             <div className="flex-grow min-h-0 flex flex-col lg:flex-row gap-2 overflow-y-auto lg:overflow-hidden">
-                <div className="w-full lg:w-1/4 h-28 lg:h-full flex-shrink-0">
+                <div className="w-full lg:w-[22%] h-[136px] lg:h-full flex-shrink-0">
                     <CustomerQueue customers={customers} upgrades={upgrades}/>
                 </div>
-                <div className="w-full lg:w-3/4 flex-grow flex flex-col gap-2 relative min-h-[390px] lg:min-h-0">
+                <div className="w-full lg:w-auto lg:flex-1 flex-grow flex flex-col gap-2 relative min-h-[390px] lg:min-h-0">
                     <div className="flex-grow min-h-0">
                         {view3D?<ThreeBoundary fallback={fallback}><Suspense fallback={<div className="p-4 font-bold text-amber-800">3D 가게 준비 중</div>}>
                         <ThreeGrill molds={molds} customers={customers} cookTime={cookTime} upgrades={upgrades} onMold={clickMold3D} onFallback={fallback}/>
