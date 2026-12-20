@@ -3,6 +3,7 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 // FIX: Import types from the newly fixed types.ts
 import { GameState, UpgradeType, Upgrades, FillingType, DailySpecial } from './types';
 import GameScreen from './components/GameScreen';
+import InstallApp from './components/InstallApp';
 import StartScreen from './components/StartScreen';
 import EndScreen from './components/EndScreen';
 import BonusStageScreen from './components/BonusStageScreen';
@@ -273,8 +274,9 @@ const App: React.FC = () => {
 
     return (
         <main className="bg-amber-100 min-h-screen w-full flex items-stretch justify-center p-0 sm:p-4 antialiased">
-            <div className="w-full max-w-7xl h-full sm:h-[90vh] sm:max-h-[850px] bg-white rounded-none sm:rounded-[40px] shadow-2xl overflow-hidden flex flex-col border-none">
+            <div className="relative w-full max-w-7xl h-[100dvh] sm:h-[90vh] sm:max-h-[850px] bg-white rounded-none sm:rounded-[40px] shadow-2xl overflow-hidden flex flex-col border-none">
                 {renderContent()}
+                {gameState===GameState.START_SCREEN&&<InstallApp/>}
             </div>
         </main>
     );

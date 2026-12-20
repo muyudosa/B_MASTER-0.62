@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { Mold, Customer, FillingType, ServingPlate, MoldState, CustomerOrder, Upgrades, UpgradeType, DailySpecial } from '../types';
 import Header from './Header';
 import BungeoppangGrill from './BungeoppangGrill';
@@ -10,6 +10,12 @@ import { CUSTOMER_SPAWN_MIN_MS, CUSTOMER_SPAWN_MAX_MS, MAX_CUSTOMERS, ICONS, CUS
 import GoldenBungeoppangMiniGame from './GoldenBungeoppangMiniGame';
 import { soundManager } from '../utils/soundManager';
 
+const ThreeGrill=lazy(()=>import('./ThreeGrill'));
+class ThreeBoundary extends React.Component<{fallback:()=>void;children:React.ReactNode},{failed:boolean}>{
+ state={failed:false};static getDerivedStateFromError(){return {failed:true}}
+ componentDidCatch(){this.props.fallback()}
+ render(){return this.state.failed?null:this.props.children}
+}
 interface GameScreenProps {
     day: number;
     goal: number;
@@ -36,6 +42,10 @@ type TipParticle = {
 };
 
 const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEnd, moldCount, cookTime, patienceTime, upgrades, pricePerBun, dailySpecial }) => {
+    const [view3D,setView3D]=useState(()=>{try{return localStorage.getItem('bungeo-view-mode')!=='2d'}catch{return true}});
+    const [notice,setNotice]=useState('');
+    const setMode=(on:boolean)=>{setView3D(on);try{localStorage.setItem('bungeo-view-mode',on?'3d':'2d')}catch{}};
+    const fallback=()=>{setMode(false);setNotice('3D를 지원하지 않아 2D로 전환했어요.');};
     const [timeLeft, setTimeLeft] = useState(initialTime);
     const [revenue, setRevenue] = useState(0);
     const revenueRef = useRef(revenue);
@@ -71,10 +81,19 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
     const lastFrameTimeRef = useRef(0);
     const nextCustomerSpawnTimeRef = useRef(0);
     const prevCustomersLength = useRef(0);
+    const servingTimer=useRef<number|undefined>(undefined);
+    const servingLock=useRef(false), ended=useRef(false);
+    const customerRef=useRef(customers);customerRef.current=customers;
+    const plateRef=useRef(servingPlate);plateRef.current=servingPlate;
+    const paused=useRef(false);paused.current=isMiniGameActive||fillingTarget!==null;
+    const tipTimers=useRef<number[]>([]);
+    const moldGuard=useRef(new Set<number>());
+    useEffect(()=>{moldGuard.current.clear()},[molds]);
+    useEffect(()=>()=>{if(servingTimer.current!==undefined)clearTimeout(servingTimer.current);tipTimers.current.forEach(clearTimeout);servingLock.current=false},[]);
 
     const startCooking = useCallback((id: number, filling: FillingType) => {
         setMolds(prevMolds => prevMolds.map(m =>
-            m.id === id ? { ...m, state: MoldState.COOKING, filling, progress: cookTime } : m
+            m.id === id && m.state === MoldState.EMPTY ? { ...m, state: MoldState.COOKING, filling, progress: cookTime } : m
         ));
     }, [cookTime]);
 
@@ -83,7 +102,7 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
         const deltaTime = timestamp - lastFrameTimeRef.current;
         lastFrameTimeRef.current = timestamp;
 
-        if (isMiniGameActive || fillingTarget !== null) {
+        if (ended.current || isMiniGameActive || fillingTarget !== null || document.hidden) {
             gameLoopId.current = requestAnimationFrame(runGameLoop);
             return;
         }
@@ -99,9 +118,10 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
                     if (nextProgress <= 0) return { ...m, state: MoldState.BURNT, progress: 0 };
                     return { ...m, progress: nextProgress };
                 }
+                if(upgrades[UpgradeType.AUTO_BAKE]>0 && m.id===moldCount-1 && m.state===MoldState.EMPTY){return {...m,state:MoldState.COOKING,filling:FillingType.RED_BEAN,progress:cookTime};}
                 return m;
             }));
-            setCustomers(prev => prev.map(c => ({ ...c, patience: Math.max(0, c.patience - deltaTime) })));
+            setCustomers(prev => prev.map(c => ({ ...c, patience: Math.max(0, c.patience - deltaTime) })).filter(c=>c.patience>0));
         }
         
         if (timestamp >= nextCustomerSpawnTimeRef.current) {
@@ -122,7 +142,7 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
         }
 
         gameLoopId.current = requestAnimationFrame(runGameLoop);
-    }, [isMiniGameActive, fillingTarget, patienceTime]);
+    }, [isMiniGameActive, fillingTarget, patienceTime, upgrades, moldCount, cookTime]);
 
     useEffect(() => {
         if (customers.length > prevCustomersLength.current) {
@@ -136,86 +156,60 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
         return () => { if (gameLoopId.current) cancelAnimationFrame(gameLoopId.current); };
     }, [runGameLoop]);
 
-    useEffect(() => {
-        if (isMiniGameActive) return;
-        const timer = window.setInterval(() => {
-            setTimeLeft(prev => {
-                if (prev <= 1) {
-                    window.clearInterval(timer);
-                    const stats = dayStatsRef.current;
-                    onDayEnd({
-                        revenue: revenueRef.current,
-                        bunsSold: stats.bunsSold,
-                        avgPatience: Math.round(stats.servedCustomerCount > 0 ? (stats.totalPatienceRatioSum / stats.servedCustomerCount) * 100 : 0),
-                        mostPopularFilling: (Object.entries(stats.fillingsSold) as [FillingType, number][]).reduce((a, b) => (a[1] || 0) > (b[1] || 0) ? a : b, [null, 0] as any)[0],
-                        fillingsSold: stats.fillingsSold
-                    });
-                    return 0;
-                }
-                return prev - 1;
-            });
-        }, 1000);
-        return () => window.clearInterval(timer);
-    }, [isMiniGameActive, onDayEnd]);
-
-    useEffect(() => {
-        if (isServing || timeLeft <= 0 || isMiniGameActive) return;
-
-        const customerToServe = customers.find(customer => {
-            if (customer.patience <= 0) return false;
-            return Object.entries(customer.order).every(([filling, required]) => 
-                servingPlate[filling as FillingType] >= (required || 0)
-            );
-        });
-
-        if (customerToServe) {
-            setIsServing(true);
-            const servingLevel = upgrades[UpgradeType.FASTER_SERVING];
-            const servingTime = UPGRADE_CONFIG[UpgradeType.FASTER_SERVING].levels[servingLevel].value;
-            
-            setTimeout(() => {
-                setCustomers(prev => {
-                    const c = prev.find(p => p.id === customerToServe.id);
-                    if (!c) { setIsServing(false); return prev; }
-
-                    let totalItemsCount = 0;
-                    Object.values(c.order).forEach(q => { if(typeof q === 'number') totalItemsCount += q; });
-
-                    dayStatsRef.current.bunsSold += totalItemsCount;
-                    dayStatsRef.current.servedCustomerCount += 1;
-                    dayStatsRef.current.totalPatienceRatioSum += c.patience / c.maxPatience;
-                    Object.entries(c.order).forEach(([f, q]) => {
-                        const quantity = q as number;
-                        if (quantity) {
-                          const filling = f as FillingType;
-                          dayStatsRef.current.fillingsSold[filling] = (dayStatsRef.current.fillingsSold[filling] || 0) + quantity;
-                        }
-                    });
-
-                    const earningsValue = totalItemsCount * pricePerBun;
-                    const patienceRatio = c.patience / c.maxPatience;
-                    const tipAmount = patienceRatio > 0.8 ? Math.floor(earningsValue * 0.2) : (patienceRatio > 0.5 ? Math.floor(earningsValue * 0.1) : 0);
-                    
-                    if (tipAmount > 0) {
-                        const tid = Date.now() + Math.random();
-                        setTipParticles(t => [...t, { id: tid, amount: tipAmount, style: { top: '40%', left: '20%' } }]);
-                        setTimeout(() => setTipParticles(t => t.filter(p => p.id !== tid)), 1400);
-                    }
-                    
-                    soundManager.playCoin();
-                    setRevenue(r => r + earningsValue + tipAmount);
-                    setServingPlate(p => {
-                        const next = { ...p };
-                        Object.entries(c.order).forEach(([f, q]) => { if (typeof q === 'number') next[f as FillingType] -= q; });
-                        return next;
-                    });
-
-                    setIsServing(false);
-                    return prev.filter(p => p.id !== customerToServe.id);
-                });
-            }, servingTime);
+    useEffect(()=>{
+      if(isMiniGameActive||fillingTarget!==null)return;
+      const timer=window.setInterval(()=>{if(!document.hidden)setTimeLeft(t=>Math.max(0,t-1));},1000);
+      return()=>clearInterval(timer);
+    },[isMiniGameActive,fillingTarget]);
+    useEffect(()=>{
+      if(timeLeft>0||ended.current)return;ended.current=true;
+      if(servingTimer.current!==undefined)clearTimeout(servingTimer.current);
+      const s=dayStatsRef.current;
+      const popular=(Object.entries(s.fillingsSold) as [FillingType,number][]).sort((a,b)=>b[1]-a[1])[0]?.[0]??null;
+      onDayEnd({revenue:revenueRef.current,bunsSold:s.bunsSold,avgPatience:Math.round(s.servedCustomerCount?s.totalPatienceRatioSum/s.servedCustomerCount*100:0),mostPopularFilling:popular,fillingsSold:{...s.fillingsSold}});
+    },[timeLeft,onDayEnd]);
+    useEffect(()=>{
+      if(ended.current||servingLock.current||isServing||timeLeft<=0||paused.current)return;
+      const matches=(c:Customer,p:ServingPlate)=>c.patience>0&&Object.entries(c.order).every(([f,q])=>p[f as FillingType]>=(q||0));
+      const candidate=customers.find(c=>matches(c,servingPlate));if(!candidate)return;
+      servingLock.current=true;setIsServing(true);
+      const base=UPGRADE_CONFIG[UpgradeType.FASTER_SERVING].levels[upgrades[UpgradeType.FASTER_SERVING]].value;
+      const robot=upgrades[UpgradeType.AUTO_SERVE]||0;
+      // Preserve base speed; purchased robot speeds up the existing checkout.
+      const duration=robot>0?base*(UPGRADE_CONFIG[UpgradeType.AUTO_SERVE].levels[robot].value/6000):base;
+      const complete=()=>{
+        if(ended.current)return;
+        if(paused.current||document.hidden){servingTimer.current=window.setTimeout(complete,100);return;}
+        const c=customerRef.current.find(p=>p.id===candidate.id);
+        const plate=plateRef.current;
+        if(c&&matches(c,plate)){
+          const stats=dayStatsRef.current;
+          const total=Object.values(c.order).reduce((sum,q)=>sum+(q||0),0);
+          const ratio=c.patience/c.maxPatience;
+          const earnings=Object.entries(c.order).reduce((sum,[f,q])=>sum+(q||0)*pricePerBun*(dailySpecial?.type==='FILLING_BONUS'&&dailySpecial.target===f?dailySpecial.value:1),0);
+          const tip=ratio>.8?Math.floor(earnings*.2):ratio>.5?Math.floor(earnings*.1):0;
+          stats.bunsSold+=total;stats.servedCustomerCount++;stats.totalPatienceRatioSum+=ratio;
+          for(const [f,q] of Object.entries(c.order)){const key=f as FillingType;stats.fillingsSold[key]=(stats.fillingsSold[key]||0)+(q||0);}
+          const next={...plate};for(const [f,q] of Object.entries(c.order))next[f as FillingType]-=q||0;
+          plateRef.current=next;setServingPlate(next);
+          customerRef.current=customerRef.current.filter(p=>p.id!==c.id);setCustomers(prev=>prev.filter(p=>p.id!==c.id));
+          revenueRef.current+=Math.floor(earnings)+tip;setRevenue(revenueRef.current);
+          soundManager.playCoin();
+          if(tip>0){const tid=Date.now()+Math.random();setTipParticles(t=>[...t,{id:tid,amount:tip,style:{top:'40%',left:'20%'}}]);const timer=window.setTimeout(()=>setTipParticles(t=>t.filter(p=>p.id!==tid)),1400);tipTimers.current.push(timer);}
         }
-    }, [servingPlate, customers, pricePerBun, upgrades, isServing, timeLeft, isMiniGameActive]);
+        servingLock.current=false;setIsServing(false);
+      };
+      servingTimer.current=window.setTimeout(complete,Math.max(50,duration));
+    },[servingPlate,customers,pricePerBun,upgrades,isServing,timeLeft,isMiniGameActive,fillingTarget,dailySpecial]);
+    const clickMold3D=(m:Mold)=>{
+      if(ended.current||paused.current||moldGuard.current.has(m.id))return;
+      if(m.state===MoldState.COOKING)return;
+      soundManager.playClick();
+      if(m.state===MoldState.EMPTY){setFillingTarget(m.id);return;}
+      moldGuard.current.add(m.id);
+      if(m.state===MoldState.READY&&m.filling){const f=m.filling;setServingPlate(p=>({...p,[f]:p[f]+1}));}
+      setMolds(prev=>prev.map(x=>x.id===m.id?{...x,state:MoldState.EMPTY,filling:null,progress:0}:x));
+    };
 
     const handleFillingSelection = (filling: FillingType) => {
         soundManager.playClick();
@@ -227,13 +221,20 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
     return (
         <div className="flex flex-col h-full bg-amber-50 rounded-lg p-2 sm:p-4 gap-2 relative overflow-hidden">
             <Header day={day} timeLeft={timeLeft} revenue={revenue} goal={goal} dailySpecial={dailySpecial} />
-            <div className="flex-grow flex flex-col lg:flex-row gap-2 overflow-hidden">
+            <div className="flex items-center justify-end gap-2 text-xs sm:text-sm font-bold">
+                {notice&&<span role="status" className="mr-auto text-amber-900">{notice}</span>}
+                <button type="button" aria-pressed={view3D} onClick={()=>{setNotice('');setMode(true)}} className={'min-h-[36px] px-4 rounded-full '+(view3D?'bg-amber-700 text-white':'bg-white text-amber-900')}>3D 가게</button>
+                <button type="button" aria-pressed={!view3D} onClick={()=>{setNotice('');setMode(false)}} className={'min-h-[36px] px-4 rounded-full '+(!view3D?'bg-amber-700 text-white':'bg-white text-amber-900')}>기존 2D</button>
+            </div>
+            <div className="flex-grow min-h-0 flex flex-col lg:flex-row gap-2 overflow-y-auto lg:overflow-hidden">
                 <div className="w-full lg:w-1/4 h-32 lg:h-full flex-shrink-0">
                     <CustomerQueue customers={customers} upgrades={upgrades}/>
                 </div>
-                <div className="w-full lg:w-3/4 flex-grow flex flex-col gap-2 relative">
+                <div className="w-full lg:w-3/4 flex-grow flex flex-col gap-2 relative min-h-[330px] lg:min-h-0">
                     <div className="flex-grow min-h-0">
-                        <BungeoppangGrill 
+                        {view3D?<ThreeBoundary fallback={fallback}><Suspense fallback={<div className="p-4 font-bold text-amber-800">3D 가게 준비 중</div>}>
+                        <ThreeGrill molds={molds} customers={customers} cookTime={cookTime} onMold={clickMold3D} onFallback={fallback}/>
+                        </Suspense></ThreeBoundary>:<BungeoppangGrill 
                             molds={molds} 
                             setMolds={setMolds} 
                             addTimeout={() => {}} 
@@ -242,7 +243,7 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
                             cookTime={cookTime}
                             upgrades={upgrades}
                             fillingTarget={fillingTarget}
-                        />
+                        />}
                     </div>
                     <div className="flex-shrink-0">
                         <ControlPanel 

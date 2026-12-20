@@ -1,0 +1,4 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+@media(prefers-reduced-motion:reduce){.animate-gentle-bob,.animate-ready-pulse,.animate-customer-pop-in,.sparkle,.smoke,.animate-fire-flicker{animation:none!important}}
