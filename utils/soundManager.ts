@@ -3,15 +3,18 @@ class SoundManager {
   private ctx: AudioContext | null = null;
 
   private initCtx() {
-    if (!this.ctx) {
-      this.ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
-    }
+    try {
+      if (!this.ctx || this.ctx.state === 'closed') {
+        const Audio=window.AudioContext||(window as any).webkitAudioContext;
+        if(!Audio)return;
+        this.ctx=new Audio();
+      }
+      if (this.ctx?.state === 'suspended') void this.ctx.resume().catch(()=>{});
+    } catch {this.ctx=null;}
   }
 
   private createOscillator(freq: number, type: OscillatorType, duration: number, volume: number) {
+    try {
     this.initCtx();
     if (!this.ctx) return;
 
@@ -29,6 +32,7 @@ class SoundManager {
 
     osc.start();
     osc.stop(this.ctx.currentTime + duration);
+    } catch { /* Audio must never block gameplay. */ }
   }
 
   // 1. 클릭/선택 소리
@@ -38,6 +42,7 @@ class SoundManager {
 
   // 2. 굽기 시작 (지글지글 노이즈)
   playSizzle() {
+    try {
     this.initCtx();
     if (!this.ctx) return;
     const bufferSize = this.ctx.sampleRate * 0.3;
@@ -58,6 +63,7 @@ class SoundManager {
     filter.connect(gain);
     gain.connect(this.ctx.destination);
     noise.start();
+    } catch { /* Audio must never block gameplay. */ }
   }
 
   // 3. 완성 (딩동!)

@@ -212,10 +212,12 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
     },[servingPlate,customers,pricePerBun,upgrades,isServing,timeLeft,isMiniGameActive,fillingTarget,dailySpecial]);
     const clickMold3D=(input:Mold)=>{
       if(ended.current||isMiniGameActive||reservedMold.current!==null||moldGuard.current.has(input.id))return;
+      setNotice('');
       const m=moldsRef.current.find(x=>x.id===input.id);
-      if(!m||m.state===MoldState.COOKING)return;
+      if(!m)return;
+      if(m.state===MoldState.COOKING){setNotice((m.id+1)+'번 틀은 굽는 중이에요.');return;}
+      if(m.state===MoldState.EMPTY){selectMold(m.id);soundManager.playClick();return;}
       soundManager.playClick();
-      if(m.state===MoldState.EMPTY){selectMold(m.id);return;}
       moldGuard.current.add(m.id);
       if(m.state===MoldState.READY&&m.filling){const f=m.filling;setServingPlate(p=>({...p,[f]:p[f]+1}));}
       setMolds(prev=>prev.map(x=>x.id===m.id?{...x,state:MoldState.EMPTY,filling:null,progress:0}:x));
@@ -238,6 +240,7 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
         <div className="flex flex-col h-full bg-amber-50 rounded-lg p-2 sm:p-4 gap-2 relative overflow-hidden">
             <Header day={day} timeLeft={timeLeft} revenue={revenue} goal={goal} dailySpecial={dailySpecial} />
             <div className="flex items-center justify-end gap-2 text-xs sm:text-sm font-bold">
+                <span className="mr-auto shrink-0 text-amber-700" data-build="v5">V5 · 터치 개선</span>
                 {notice&&<span role="status" className="mr-auto text-amber-900">{notice}</span>}
                 <button type="button" aria-pressed={view3D} onClick={()=>{setNotice('');setMode(true)}} className={'min-h-[36px] px-4 rounded-full '+(view3D?'bg-amber-700 text-white':'bg-white text-amber-900')}>3D 가게</button>
                 <button type="button" aria-pressed={!view3D} onClick={()=>{setNotice('');setMode(false)}} className={'min-h-[36px] px-4 rounded-full '+(!view3D?'bg-amber-700 text-white':'bg-white text-amber-900')}>기존 2D</button>

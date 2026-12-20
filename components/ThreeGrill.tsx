@@ -24,6 +24,7 @@ type Visual={root:T.Group; bun:T.Group; dough:T.MeshStandardMaterial; detail:T.G
 type Person={root:T.Group;head:T.Group;bar:T.Mesh;target:number;id:number};
 export default function ThreeGrill(props:Props){
  const host=useRef<HTMLDivElement>(null);
+ const buttons=useRef(new Map<number,HTMLButtonElement>());
  const live=useRef(props);live.current=props;
  const [ready,setReady]=useState(false);
  const [reduce,setReduce]=useState(()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -46,7 +47,7 @@ export default function ThreeGrill(props:Props){
    try{renderer=new T.WebGLRenderer({antialias:true,powerPreference:'low-power'});}catch{live.current.onFallback();return;}
    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));
    renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.06;
-   renderer.domElement.style.cssText='display:block;width:100%;height:100%;touch-action:manipulation';
+   renderer.domElement.style.cssText='display:block;width:100%;height:100%;pointer-events:none';
    renderer.domElement.setAttribute('aria-label','입체 붕어빵 조리대');el.appendChild(renderer.domElement);
    const scene=new T.Scene();scene.background=new T.Color(0xf4d9b7);scene.fog=new T.Fog(0xf4d9b7,24,43);
    const camera=new T.OrthographicCamera(-7,7,5,-5,.1,80);camera.position.set(0,12,12.4);camera.lookAt(0,.72,-.24);
@@ -163,34 +164,30 @@ export default function ThreeGrill(props:Props){
      const bar=box(.69,.065,.1,mat(0x64a76b),0,2.03,.045,root);
      root.visible=false;people.push({root,head,bar,target,id:-1});
    }
+   // HTML hit targets aligned with the projected 3D grill; WebGL is visual only.
    const resize=()=>{
-     if(!el.clientWidth||!el.clientHeight)return;
-     const aspect=el.clientWidth/el.clientHeight,v=Math.max(4.9,6.32/aspect);
+     const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;
+     const aspect=w/h,v=Math.max(4.9,6.32/aspect);
      camera.left=-v*aspect;camera.right=v*aspect;camera.top=v;camera.bottom=-v;camera.updateProjectionMatrix();
-     renderer.setSize(el.clientWidth,el.clientHeight,false);
+     renderer.setSize(w,h,false);
+     camera.updateMatrixWorld(true);scene.updateMatrixWorld(true);
+     const centers=visuals.map(visual=>{
+       const p=visual.hit.getWorldPosition(new T.Vector3()).project(camera);
+       return {x:(p.x+1)*w/2,y:(1-p.y)*h/2};
+     });
+     for(let i=0;i<centers.length;i++){
+       const p=centers[i],button=buttons.current.get(i);if(!button)continue;
+       const stepX=centers.filter(q=>Math.abs(q.y-p.y)<1&&Math.abs(q.x-p.x)>1).reduce((n,q)=>Math.min(n,Math.abs(q.x-p.x)),w/cols);
+       const stepY=centers.filter(q=>Math.abs(q.x-p.x)<1&&Math.abs(q.y-p.y)>1).reduce((n,q)=>Math.min(n,Math.abs(q.y-p.y)),h/rows);
+       const width=Math.max(1,Math.min(stepX*.98,p.x*2,(w-p.x)*2));
+       const height=Math.max(1,Math.min(stepY*.98,p.y*2,(h-p.y)*2));
+       Object.assign(button.style,{left:p.x+'px',top:p.y+'px',width:width+'px',height:height+'px',visibility:'visible'});
+     }
+     renderer.domElement.dataset.moldCenters=JSON.stringify(centers.map(p=>({x:p.x/w,y:p.y/h})));
    };
    const ro=new ResizeObserver(resize);ro.observe(el);resize();
-   const ray=new T.Raycaster(),pointer=new T.Vector2(),hits=visuals.map(v=>v.hit);
-   const tap=(ev:MouseEvent)=>{
-     const b=renderer.domElement.getBoundingClientRect();if(!b.width||!b.height)return;
-     pointer.set((ev.clientX-b.left)/b.width*2-1,-((ev.clientY-b.top)/b.height)*2+1);
-     ray.setFromCamera(pointer,camera);
-     scene.updateMatrixWorld(true);
-     const target=ray.intersectObjects(hits,false)[0];
-     let id:number|undefined=target?.object.userData.id;
-     // Allow small near-misses on touch screens, never select a distant slot.
-     if(id===undefined){
-       const v=new T.Vector3();let nearest=Math.min(18,b.width*.045);
-       for(const hit of hits){
-         hit.getWorldPosition(v);v.project(camera);
-         const d=Math.hypot((v.x-pointer.x)*b.width/2,(v.y-pointer.y)*b.height/2);
-         if(d<nearest){nearest=d;id=hit.userData.id;}
-       }
-     }
-     if(id!==undefined){const m=live.current.molds[id];if(m)live.current.onMold(m);}
-   };
    const lost=(e:Event)=>{e.preventDefault();live.current.onFallback();};
-   renderer.domElement.addEventListener('click',tap);renderer.domElement.addEventListener('webglcontextlost',lost);
+   renderer.domElement.addEventListener('webglcontextlost',lost);
    let raf=0,last=0;
    const raw=new T.Color(0xffdfa0),gold=new T.Color(0xdb8d31),cooked=new T.Color(0xe8a547),burnt=new T.Color(0x39302c);
    const crustColors=[cooked,new T.Color(0xf6b637),new T.Color(0xffd574),new T.Color(0x44404a)];
@@ -226,17 +223,11 @@ export default function ThreeGrill(props:Props){
        (o.bar.material as T.MeshStandardMaterial).color.setHex(ratio>.5?0x62aa6b:ratio>.25?0xe7ba43:0xd95843);
      });
      renderer.render(scene,camera);
-     // Store projected hit centers for deterministic real-canvas browser tests.
-     // No internal game state or user data is exposed.
-     const center=new T.Vector3();
-     renderer.domElement.dataset.moldCenters=JSON.stringify(visuals.map(v=>{
-       v.hit.getWorldPosition(center);center.project(camera);
-       return {x:(center.x+1)/2,y:(1-center.y)/2};
-     }));
+
    };
    raf=requestAnimationFrame(draw);setReady(true);
    return()=>{
-     cancelAnimationFrame(raf);ro.disconnect();renderer.domElement.removeEventListener('click',tap);renderer.domElement.removeEventListener('webglcontextlost',lost);
+     cancelAnimationFrame(raf);ro.disconnect();renderer.domElement.removeEventListener('webglcontextlost',lost);
      const gs=new Set<T.BufferGeometry>(),ms=new Set<T.Material>();
      scene.traverse(o=>{if(o instanceof T.Mesh||o instanceof T.Line){gs.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material])ms.add(m);}});
      gs.forEach(g=>g.dispose());ms.forEach(m=>m.dispose());shadowMap.dispose();signTexture.dispose();renderer.dispose();renderer.domElement.remove();
@@ -244,10 +235,21 @@ export default function ThreeGrill(props:Props){
  },[props.molds.length]);
  return <section className="relative flex flex-col h-full min-h-[270px] overflow-hidden rounded-2xl border-2 border-amber-800 bg-[#f4d9b7]" aria-label="3D 조리 화면">
    <div className="flex items-center justify-between gap-2 px-2 py-1 bg-[#713f28] text-white text-xs sm:text-sm font-bold">
-     <span>빈 틀 터치 → 속재료 선택 → 다 익으면 터치!</span>
+     <span>빈 틀 또는 아래 번호 터치 → 재료 선택</span>
      <button type="button" className="shrink-0 rounded-full bg-white/20 px-2 py-2" aria-pressed={reduce} onClick={()=>setReduce(v=>!v)}>{reduce?'움직임 켜기':'움직임 줄이기'}</button>
    </div>
-   <div className="relative flex-1 min-h-[160px]" ref={host}/>
+   <div className="relative flex-1 min-h-[160px] overflow-hidden">
+     <div ref={host} className="absolute inset-0" aria-hidden="true"/>
+     <div className="absolute inset-0 z-10 pointer-events-none" aria-label="입체 조리틀 터치 영역">
+       {props.molds.map(m=><button key={m.id} type="button" ref={node=>{if(node)buttons.current.set(m.id,node);else buttons.current.delete(m.id);}}
+         data-mold-hit={m.id} aria-label={'입체 '+(m.id+1)+'번 틀 '+stateText[m.state]}
+         onClick={e=>{e.stopPropagation();props.onMold(m);}}
+         className="absolute invisible -translate-x-1/2 -translate-y-1/2 pointer-events-auto touch-manipulation rounded-lg border border-transparent bg-transparent active:border-amber-200 active:bg-yellow-100/20 focus-visible:ring-2 focus-visible:ring-yellow-300"
+         style={{touchAction:'manipulation',WebkitTapHighlightColor:'transparent'}}>
+         <span className="pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 px-1 rounded bg-black/65 text-white text-[10px] font-bold leading-tight">{m.id+1}</span>
+       </button>)}
+     </div>
+   </div>
    {!ready&&<div className="absolute left-1/2 top-1/3 -translate-x-1/2 rounded-xl bg-white/90 p-2 font-bold text-amber-900">3D 가게 준비 중</div>}
    <div className="grid gap-1 bg-[#ffe6b9] p-1" style={{gridTemplateColumns:'repeat('+(props.molds.length===9||props.molds.length===6?3:4)+',minmax(0,1fr))'}}>
      {props.molds.map(m=>{
