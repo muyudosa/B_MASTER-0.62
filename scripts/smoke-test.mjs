@@ -22,7 +22,10 @@ try{
    const box=await canvas.boundingBox();
    await canvas.click({position:{x:box.width*centers[0].x,y:box.height*centers[0].y}});
    await page.getByRole('dialog').waitFor();
-   await page.getByRole('dialog').getByText('팥',{exact:true}).click();
+   const chooser=page.getByRole('dialog',{name:'속 재료 선택'});
+   await chooser.waitFor();
+   await chooser.getByRole('button',{name:'팥',exact:true}).click();
+   await chooser.waitFor({state:'detached'});
    await grill.getByRole('button',{name:/^1번 틀.*팥.*굽는 중/}).waitFor();
    await page.screenshot({path:'test-results/cooking-'+viewport.width+'.png',fullPage:true});
    await grill.getByRole('button',{name:/^1번 틀.*다 됐어요/}).waitFor({timeout:20000});
@@ -43,6 +46,28 @@ try{
    await page.getByRole('button',{name:'장사 시작!'}).waitFor({timeout:20000});
    await page.getByRole('button',{name:'장사 시작!'}).click();
    await page.getByRole('region',{name:'3D 조리 화면'}).locator('canvas').waitFor({timeout:30000});
+   // Exercise repeated openings, cancel, all flavor buttons, and touchscreen clicks offline.
+   const region=page.getByRole('region',{name:'3D 조리 화면'});
+   const names=['팥','슈크림','피자','고구마','초콜릿','딸기','블루베리','벌꿀'];
+   for(const name of names){
+     await page.getByRole('button',{name:/전체 청소/}).click();
+     const emptySlot=region.getByRole('button',{name:/^1번 틀.*빈 틀$/});
+     if(viewport.width<500)await emptySlot.tap();else await emptySlot.click();
+     await chooser.waitFor();
+     assert.equal(await chooser.getByRole('button').count(),9);
+     // A backdrop click must not dismiss a pending selection.
+     await page.mouse.click(1,1);
+     await chooser.waitFor();
+     const flavor=chooser.getByRole('button',{name,exact:true});
+     if(viewport.width<500)await flavor.tap();else await flavor.click();
+     await chooser.waitFor({state:'detached'});
+     await region.getByRole('button',{name:new RegExp('^1번 틀.*'+name+'.*굽는 중')}).waitFor();
+   }
+   await page.getByRole('button',{name:/전체 청소/}).click();
+   await region.getByRole('button',{name:/^1번 틀.*빈 틀$/}).click();
+   await chooser.getByRole('button',{name:'취소',exact:true}).click();
+   await chooser.waitFor({state:'detached'});
+   await region.getByRole('button',{name:/^1번 틀.*빈 틀$/}).waitFor();
    await page.screenshot({path:'test-results/offline-'+viewport.width+'.png',fullPage:true});
    assert.deepEqual(errors,[],'Uncaught browser exceptions');
    console.log('PASS',viewport.width,'cooking, view toggle, offline restart');

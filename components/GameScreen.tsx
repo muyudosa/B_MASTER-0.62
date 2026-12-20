@@ -67,6 +67,15 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
     });
     const [tipParticles, setTipParticles] = useState<TipParticle[]>([]);
     const [fillingTarget, setFillingTarget] = useState<number | null>(null);
+    const reservedMold=useRef<number|null>(null);
+    const moldsRef=useRef(molds);moldsRef.current=molds;
+    const cancelFilling=()=>{reservedMold.current=null;setFillingTarget(null);};
+    const selectMold=(id:number)=>{
+      if(ended.current||isMiniGameActive||reservedMold.current!==null)return;
+      if(moldsRef.current.find(m=>m.id===id)?.state!==MoldState.EMPTY)return;
+      // Reserve synchronously before another frame can start automatic baking.
+      reservedMold.current=id;setFillingTarget(id);
+    };
     const [isServing, setIsServing] = useState(false);
     const [isMiniGameActive, setIsMiniGameActive] = useState(false);
     
@@ -102,7 +111,7 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
         const deltaTime = timestamp - lastFrameTimeRef.current;
         lastFrameTimeRef.current = timestamp;
 
-        if (ended.current || isMiniGameActive || fillingTarget !== null || document.hidden) {
+        if (ended.current || isMiniGameActive || reservedMold.current !== null || fillingTarget !== null || document.hidden) {
             gameLoopId.current = requestAnimationFrame(runGameLoop);
             return;
         }
@@ -118,7 +127,7 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
                     if (nextProgress <= 0) return { ...m, state: MoldState.BURNT, progress: 0 };
                     return { ...m, progress: nextProgress };
                 }
-                if(upgrades[UpgradeType.AUTO_BAKE]>0 && m.id===moldCount-1 && m.state===MoldState.EMPTY){return {...m,state:MoldState.COOKING,filling:FillingType.RED_BEAN,progress:cookTime};}
+                if(upgrades[UpgradeType.AUTO_BAKE]>0 && m.id===moldCount-1 && m.state===MoldState.EMPTY && reservedMold.current===null){return {...m,state:MoldState.COOKING,filling:FillingType.RED_BEAN,progress:cookTime};}
                 return m;
             }));
             setCustomers(prev => prev.map(c => ({ ...c, patience: Math.max(0, c.patience - deltaTime) })).filter(c=>c.patience>0));
@@ -158,7 +167,7 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
 
     useEffect(()=>{
       if(isMiniGameActive||fillingTarget!==null)return;
-      const timer=window.setInterval(()=>{if(!document.hidden)setTimeLeft(t=>Math.max(0,t-1));},1000);
+      const timer=window.setInterval(()=>{if(!document.hidden&&reservedMold.current===null)setTimeLeft(t=>Math.max(0,t-1));},1000);
       return()=>clearInterval(timer);
     },[isMiniGameActive,fillingTarget]);
     useEffect(()=>{
@@ -201,21 +210,28 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
       };
       servingTimer.current=window.setTimeout(complete,Math.max(50,duration));
     },[servingPlate,customers,pricePerBun,upgrades,isServing,timeLeft,isMiniGameActive,fillingTarget,dailySpecial]);
-    const clickMold3D=(m:Mold)=>{
-      if(ended.current||paused.current||moldGuard.current.has(m.id))return;
-      if(m.state===MoldState.COOKING)return;
+    const clickMold3D=(input:Mold)=>{
+      if(ended.current||isMiniGameActive||reservedMold.current!==null||moldGuard.current.has(input.id))return;
+      const m=moldsRef.current.find(x=>x.id===input.id);
+      if(!m||m.state===MoldState.COOKING)return;
       soundManager.playClick();
-      if(m.state===MoldState.EMPTY){setFillingTarget(m.id);return;}
+      if(m.state===MoldState.EMPTY){selectMold(m.id);return;}
       moldGuard.current.add(m.id);
       if(m.state===MoldState.READY&&m.filling){const f=m.filling;setServingPlate(p=>({...p,[f]:p[f]+1}));}
       setMolds(prev=>prev.map(x=>x.id===m.id?{...x,state:MoldState.EMPTY,filling:null,progress:0}:x));
     };
 
     const handleFillingSelection = (filling: FillingType) => {
+        const id=reservedMold.current;
+        if(id===null||ended.current)return;
         soundManager.playClick();
-        if (fillingTarget === null) return;
-        startCooking(fillingTarget, filling);
-        setFillingTarget(null);
+        if(moldsRef.current.find(m=>m.id===id)?.state!==MoldState.EMPTY){
+          setNotice('이 틀은 이미 굽고 있어요. 다른 빈 틀을 선택해 주세요.');
+          cancelFilling();return;
+        }
+        // Commit the chosen flavor and release the reservation only after enqueueing.
+        startCooking(id,filling);
+        cancelFilling();
     };
 
     return (
@@ -239,7 +255,7 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
                             setMolds={setMolds} 
                             addTimeout={() => {}} 
                             setServingPlate={setServingPlate} 
-                            setFillingTarget={setFillingTarget}
+                            setFillingTarget={id=>{const next=typeof id==='function'?id(reservedMold.current):id;if(next===null)cancelFilling();else selectMold(next);}}
                             cookTime={cookTime}
                             upgrades={upgrades}
                             fillingTarget={fillingTarget}
@@ -260,8 +276,9 @@ const GameScreen: React.FC<GameScreenProps> = ({ day, goal, initialTime, onDayEn
             
             <FillingSelectionModal 
                 isOpen={fillingTarget !== null}
+                moldId={fillingTarget}
                 onSelect={handleFillingSelection}
-                onClose={() => setFillingTarget(null)}
+                onClose={cancelFilling}
             />
             
             {isMiniGameActive && (

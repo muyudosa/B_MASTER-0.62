@@ -171,15 +171,26 @@ export default function ThreeGrill(props:Props){
    };
    const ro=new ResizeObserver(resize);ro.observe(el);resize();
    const ray=new T.Raycaster(),pointer=new T.Vector2(),hits=visuals.map(v=>v.hit);
-   const tap=(ev:PointerEvent)=>{
+   const tap=(ev:MouseEvent)=>{
      const b=renderer.domElement.getBoundingClientRect();if(!b.width||!b.height)return;
      pointer.set((ev.clientX-b.left)/b.width*2-1,-((ev.clientY-b.top)/b.height)*2+1);
      ray.setFromCamera(pointer,camera);
-     const target=ray.intersectObjects(hits,false)[0];if(!target)return;
-     const m=live.current.molds[target.object.userData.id];if(m)live.current.onMold(m);
+     scene.updateMatrixWorld(true);
+     const target=ray.intersectObjects(hits,false)[0];
+     let id:number|undefined=target?.object.userData.id;
+     // Allow small near-misses on touch screens, never select a distant slot.
+     if(id===undefined){
+       const v=new T.Vector3();let nearest=Math.min(18,b.width*.045);
+       for(const hit of hits){
+         hit.getWorldPosition(v);v.project(camera);
+         const d=Math.hypot((v.x-pointer.x)*b.width/2,(v.y-pointer.y)*b.height/2);
+         if(d<nearest){nearest=d;id=hit.userData.id;}
+       }
+     }
+     if(id!==undefined){const m=live.current.molds[id];if(m)live.current.onMold(m);}
    };
    const lost=(e:Event)=>{e.preventDefault();live.current.onFallback();};
-   renderer.domElement.addEventListener('pointerup',tap);renderer.domElement.addEventListener('webglcontextlost',lost);
+   renderer.domElement.addEventListener('click',tap);renderer.domElement.addEventListener('webglcontextlost',lost);
    let raf=0,last=0;
    const raw=new T.Color(0xffdfa0),gold=new T.Color(0xdb8d31),cooked=new T.Color(0xe8a547),burnt=new T.Color(0x39302c);
    const crustColors=[cooked,new T.Color(0xf6b637),new T.Color(0xffd574),new T.Color(0x44404a)];
@@ -225,7 +236,7 @@ export default function ThreeGrill(props:Props){
    };
    raf=requestAnimationFrame(draw);setReady(true);
    return()=>{
-     cancelAnimationFrame(raf);ro.disconnect();renderer.domElement.removeEventListener('pointerup',tap);renderer.domElement.removeEventListener('webglcontextlost',lost);
+     cancelAnimationFrame(raf);ro.disconnect();renderer.domElement.removeEventListener('click',tap);renderer.domElement.removeEventListener('webglcontextlost',lost);
      const gs=new Set<T.BufferGeometry>(),ms=new Set<T.Material>();
      scene.traverse(o=>{if(o instanceof T.Mesh||o instanceof T.Line){gs.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material])ms.add(m);}});
      gs.forEach(g=>g.dispose());ms.forEach(m=>m.dispose());shadowMap.dispose();signTexture.dispose();renderer.dispose();renderer.domElement.remove();
