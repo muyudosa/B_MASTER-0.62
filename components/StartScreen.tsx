@@ -89,7 +89,7 @@ const StartScreen: React.FC<StartScreenProps> = ({ onStart, day, totalRevenue, u
             
             <header className="text-center z-10 relative mb-2 flex-shrink-0">
                 <h1 className="text-3xl sm:text-6xl font-black text-amber-900 tracking-tighter leading-none" style={{ textShadow: '2px 2px 0px rgba(245, 158, 11, 0.3)' }}>
-                    붕어빵 장사
+                    붕어빵 마스터 <span className="text-orange-600">3D</span>
                 </h1>
                 <p className="text-sm sm:text-xl text-amber-700/80 font-black italic tracking-tight">달콤 바삭한 이야기</p>
             </header>

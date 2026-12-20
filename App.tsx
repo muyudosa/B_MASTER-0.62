@@ -83,8 +83,12 @@ const App: React.FC = () => {
         [UpgradeType.AUTO_SERVE]: 0,
     });
 
-    // Load game state from localStorage on initial render
+    const loadedOnce=useRef(false);
+    const [saveReady,setSaveReady]=useState(false);
+    // Load game state once, including React StrictMode effect replay.
     useEffect(() => {
+        if(loadedOnce.current)return;
+        loadedOnce.current=true;
         try {
             const savedData = localStorage.getItem(SAVE_KEY);
             if (savedData) {
@@ -111,20 +115,21 @@ const App: React.FC = () => {
             }
         } catch (error) {
             console.error("Failed to load game data from localStorage:", error);
-            localStorage.removeItem(SAVE_KEY);
-        }
+            try{localStorage.removeItem(SAVE_KEY)}catch{}
+        } finally {setSaveReady(true);}
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // Save game state to localStorage whenever day, totalRevenue, or upgrades change
+    // Never overwrite the saved game before the initial load has completed.
     useEffect(() => {
+        if(!saveReady)return;
         try {
             const gameStateToSave = { day, totalRevenue, upgrades };
             localStorage.setItem(SAVE_KEY, JSON.stringify(gameStateToSave));
         } catch (error) {
             console.error("Failed to save game data to localStorage:", error);
         }
-    }, [day, totalRevenue, upgrades]);
+    }, [day, totalRevenue, upgrades, saveReady]);
 
     // Generate daily special when day changes
     useEffect(() => {
